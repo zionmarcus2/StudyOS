@@ -1,58 +1,7 @@
 import { useState, useRef, useEffect } from "react";
-
-// ── Design tokens ─────────────────────────────────────────────
-const C = {
-  bg:           "oklch(0.07 0.000 0)",
-  surface:      "oklch(0.11 0.008 262)",
-  card:         "oklch(0.14 0.008 262)",
-  cardHover:    "oklch(0.18 0.010 262)",
-  border:       "oklch(0.21 0.012 262)",
-  borderLight:  "oklch(0.30 0.014 262)",
-
-  primary:      "oklch(0.62 0.20 262)",
-  primaryHover: "oklch(0.70 0.20 262)",
-  primarySoft:  "oklch(0.62 0.20 262 / 0.15)",
-  primaryBg:    "oklch(0.62 0.20 262 / 0.08)",
-
-  accent:       "oklch(0.72 0.19 145)",   // Spotify-green
-  accentSoft:   "oklch(0.72 0.19 145 / 0.12)",
-
-  amber:        "oklch(0.80 0.16 75)",
-  red:          "oklch(0.64 0.20 25)",
-  green:        "oklch(0.72 0.19 145)",
-
-  ink:          "oklch(0.97 0.002 262)",
-  muted:        "oklch(0.55 0.014 262)",
-  subtle:       "oklch(0.32 0.010 262)",
-};
-
-const STYLES = `
-  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,700;0,9..40,800;0,9..40,900;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap');
-
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: ${C.bg}; color: ${C.ink}; font-family: 'DM Sans', system-ui, sans-serif; }
-
-  ::-webkit-scrollbar { width: 4px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 99px; }
-
-  @keyframes fadeIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
-  @keyframes pulse  { 0%,100% { opacity:.35; } 50% { opacity:1; } }
-  @keyframes spin   { to { transform: rotate(360deg); } }
-
-  .fade-in { animation: fadeIn 220ms cubic-bezier(0,0,0.2,1); }
-  .thinking-dot { animation: pulse 1.4s ease infinite; }
-  .thinking-dot:nth-child(2) { animation-delay:.2s; }
-  .thinking-dot:nth-child(3) { animation-delay:.4s; }
-
-  button { font-family: inherit; cursor: pointer; }
-  input, textarea { font-family: inherit; }
-
-  @media (prefers-reduced-motion: reduce) {
-    .fade-in { animation: none; }
-    * { transition-duration: 0ms !important; }
-  }
-`;
+import { C, STYLES } from "./theme";
+import { supabase, isSupabaseConfigured } from "./lib/supabase";
+import Auth from "./Auth";
 
 const CLASS_COLORS = ["#5B7FFF","#34D399","#FBBF24","#F87171","#A78BFA","#FB923C","#38BDF8","#F472B6"];
 const FILE_ICONS = {
@@ -291,7 +240,7 @@ function CanvasSetup({ onImport }) {
 }
 
 // ── Sidebar ───────────────────────────────────────────────────
-function Sidebar({ view, setView, classes, onReset }) {
+function Sidebar({ view, setView, classes, onReset, onSignOut }) {
   const navItems = [
     { id:"dashboard", label:"Dashboard", icon:"⊞" },
     { id:"assignments", label:"Assignments", icon:"✓" },
@@ -363,10 +312,18 @@ function Sidebar({ view, setView, classes, onReset }) {
             <div style={{ fontSize:10, color:C.muted }}>Indiana University</div>
           </div>
         </div>
-        <button onClick={onReset} style={{ fontSize:11, color:C.subtle, background:"none", border:"none", cursor:"pointer", padding:0, transition:"color 150ms" }}
-          onMouseEnter={e=>e.currentTarget.style.color=C.muted}
-          onMouseLeave={e=>e.currentTarget.style.color=C.subtle}
-        >↩ Reconnect Canvas</button>
+        <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+          <button onClick={onReset} style={{ fontSize:11, color:C.subtle, background:"none", border:"none", cursor:"pointer", padding:0, textAlign:"left", transition:"color 150ms" }}
+            onMouseEnter={e=>e.currentTarget.style.color=C.muted}
+            onMouseLeave={e=>e.currentTarget.style.color=C.subtle}
+          >↩ Reconnect Canvas</button>
+          {onSignOut && (
+            <button onClick={onSignOut} style={{ fontSize:11, color:C.subtle, background:"none", border:"none", cursor:"pointer", padding:0, textAlign:"left", transition:"color 150ms" }}
+              onMouseEnter={e=>e.currentTarget.style.color=C.muted}
+              onMouseLeave={e=>e.currentTarget.style.color=C.subtle}
+            >⎋ Sign out</button>
+          )}
+        </div>
       </div>
     </aside>
   );
@@ -866,7 +823,7 @@ function Materials({ classes }) {
 }
 
 // ── AI Tutor ──────────────────────────────────────────────────
-function AITutor({ classes, events }) {
+function AITutor({ classes, events, userId }) {
   const [selectedClass, setSelectedClass] = useState(classes[0]?.id || "");
   const [messages, setMessages] = useState([{
     role:"assistant",
@@ -887,48 +844,17 @@ function AITutor({ classes, events }) {
     setSaving(true);
     setSaveStatus(null);
     try {
-      // Ask Claude to summarize the conversation into structured notes
-      const summaryRes = await fetch("https://api.anthropic.com/v1/messages", {
+      const res = await fetch("/.netlify/functions/notion-save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "claude-sonnet-4-6",
-          max_tokens: 1000,
-          system: "You are a study assistant. Given a tutoring conversation, extract a structured summary. Respond ONLY with valid JSON in this exact format, no markdown: {\"title\": \"short topic title\", \"keyConcepts\": \"bullet points of key concepts learned\", \"connections\": \"any connections to other subjects or real-world applications\", \"confidence\": \"Needs Review or Getting There or Solid\"}",
-          messages: [{
-            role: "user",
-            content: `Summarize this study session for ${cls?.name}:\n\n${messages.slice(-10).map(m=>`${m.role}: ${m.content}`).join("\n\n")}`
-          }]
-        })
+          messages: messages.map(m=>({ role:m.role, content:m.content })),
+          courseName: cls?.name,
+          notionDbId: NOTION_DB,
+        }),
       });
-      const summaryData = await summaryRes.json();
-      const raw = summaryData.content?.find(b=>b.type==="text")?.text || "{}";
-      const summary = JSON.parse(raw.replace(/```json|```/g,"").trim());
-
-      // Save to Notion via MCP (using the Anthropic API with Notion MCP)
-      const notionRes = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "claude-sonnet-4-6",
-          max_tokens: 1000,
-          system: "You are a helper that saves study notes to Notion. Use the notion tool to create a page in the Study Summaries database.",
-          messages: [{
-            role: "user",
-            content: `Create a page in the Notion database with data_source_id "${NOTION_DB}" with these properties:
-- Title: "${summary.title || "Study Session — " + cls?.name}"
-- Course: "${cls?.name}"
-- Topic: "${summary.title || ""}"
-- Key Concepts: "${summary.keyConcepts || ""}"
-- Connections: "${summary.connections || ""}"
-- Confidence: "${summary.confidence || "Getting There"}"
-- Source: "AI Tutor Session"
-- Date: "${new Date().toISOString().split("T")[0]}"
-Content: ${summary.keyConcepts || ""}`
-          }],
-          mcp_servers: [{ type: "url", url: "https://mcp.notion.com/mcp", name: "notion-mcp" }]
-        })
-      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Save failed");
       setSaveStatus("saved");
       setTimeout(()=>setSaveStatus(null), 4000);
     } catch {
@@ -979,18 +905,29 @@ Be specific about due dates when relevant. Always be helpful and encourage consi
     setLoading(true);
     try {
       const history = messages.map(m=>({role:m.role,content:m.content}));
-      const res = await fetch("https://api.anthropic.com/v1/messages",{
+      const res = await fetch("/.netlify/functions/tutor",{
         method:"POST",
         headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({ model:"claude-sonnet-4-6", max_tokens:1000, system:buildSystem(), messages:[...history,{role:"user",content:msg}] })
+        body:JSON.stringify({ system:buildSystem(), messages:[...history,{role:"user",content:msg}] })
       });
       const data = await res.json();
-      const text = data.content?.find(b=>b.type==="text")?.text || "Sorry, couldn't generate a response.";
+      if (!res.ok) throw new Error(data.error || "Tutor request failed");
+      const text = data.text || "Sorry, couldn't generate a response.";
       setMessages(p=>[...p,{role:"assistant",content:text}]);
-    } catch {
-      setMessages(p=>[...p,{role:"assistant",content:"Connection error — please try again."}]);
+      persistTutorMessages(msg, text);
+    } catch (err) {
+      setMessages(p=>[...p,{role:"assistant",content:`Connection error — ${err.message}. Please try again.`}]);
     }
     setLoading(false);
+  };
+
+  // Persist the latest user+assistant turn (no-op until Supabase is configured)
+  const persistTutorMessages = async (userText, assistantText) => {
+    if (!supabase || !userId) return;
+    await supabase.from("tutor_messages").insert([
+      { user_id: userId, course_id: cls?.dbId ?? null, role: "user", content: userText },
+      { user_id: userId, course_id: cls?.dbId ?? null, role: "assistant", content: assistantText },
+    ]);
   };
 
   return (
@@ -1232,41 +1169,114 @@ const DEMO_CLASSES = [
   },
 ];
 
+// Map a Supabase row to the in-app shape the views expect.
+const mapDbClass = (c) => ({ id:c.id, dbId:c.id, name:c.name, code:c.code, color:c.color, driveUrl:c.drive_url });
+const mapDbEvent = (e) => ({ uid:e.uid, summary:e.summary, description:e.description, location:e.location, courseId:e.course_id, date: e.due_date ? new Date(e.due_date) : null });
+
 export default function App() {
-  const [setup, setSetup] = useState(true);
+  const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured); // skip auth in local mode
+  const [onboarding, setOnboarding] = useState(true);
   const [events, setEvents] = useState([]);
   const [classes, setClasses] = useState([]);
   const [view, setView] = useState("dashboard");
 
-  const handleImport = (rawEvents, url) => {
+  const userId = session?.user?.id || null;
+
+  const loadData = async () => {
+    const [{ data: courseRows }, { data: eventRows }] = await Promise.all([
+      supabase.from("courses").select("*").order("created_at"),
+      supabase.from("events").select("*"),
+    ]);
+    const cls = (courseRows || []).map(mapDbClass);
+    const evs = (eventRows || []).map(mapDbEvent).filter(e => e.date);
+    setClasses(cls);
+    setEvents(evs);
+    setOnboarding(cls.length === 0);
+  };
+
+  // Bootstrap auth (only when Supabase is configured)
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setAuthReady(true); });
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // Load the signed-in user's data
+  useEffect(() => {
+    if (!isSupabaseConfigured || !userId) return;
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
+
+  const handleImport = async (rawEvents, url) => {
     if (url === "demo") {
       setEvents(DEMO_EVENTS);
       setClasses(DEMO_CLASSES);
-    } else {
-      // Build class list from events
-      const courseMap = {};
-      rawEvents.forEach(ev => {
-        const bracket = ev.summary.match(/\[([^\]]+)\]/);
-        const key = bracket ? bracket[1] : "General";
-        if (!courseMap[key]) courseMap[key] = { name:key, code:"", events:[] };
-        courseMap[key].events.push(ev);
+      setOnboarding(false);
+      return;
+    }
+
+    // Group events into courses by the [BRACKET] code in the summary
+    const courseMap = {};
+    rawEvents.forEach(ev => {
+      const bracket = ev.summary.match(/\[([^\]]+)\]/);
+      const key = bracket ? bracket[1] : "General";
+      (courseMap[key] = courseMap[key] || []).push(ev);
+    });
+
+    if (isSupabaseConfigured && userId) {
+      // Upsert courses, then events (idempotent on uid so re-import is safe)
+      const coursePayload = Object.keys(courseMap).map((name, i) => ({
+        user_id: userId, name, code: name, color: CLASS_COLORS[i % CLASS_COLORS.length],
+      }));
+      const { data: upCourses } = await supabase
+        .from("courses").upsert(coursePayload, { onConflict: "user_id,name" }).select();
+      const idByName = {};
+      (upCourses || []).forEach(c => { idByName[c.name] = c.id; });
+
+      const evPayload = [];
+      Object.entries(courseMap).forEach(([name, evs]) => {
+        evs.forEach(ev => {
+          evPayload.push({
+            user_id: userId,
+            course_id: idByName[name] || null,
+            uid: ev.uid || `${name}::${ev.summary}::${ev.date ? new Date(ev.date).toISOString() : ""}`,
+            summary: ev.summary, description: ev.description, location: ev.location,
+            due_date: ev.date ? new Date(ev.date).toISOString() : null,
+            source: "canvas",
+          });
+        });
       });
-      const cls = Object.entries(courseMap).map(([name,data],i)=>({
-        id:"c"+i, name, code:name, color:CLASS_COLORS[i%CLASS_COLORS.length], eventCount:data.events.length
+      await supabase.from("events").upsert(evPayload, { onConflict: "user_id,uid" });
+      await loadData();
+    } else {
+      // Local-only fallback (no Supabase configured yet)
+      const cls = Object.entries(courseMap).map(([name], i) => ({
+        id: "c" + i, name, code: name, color: CLASS_COLORS[i % CLASS_COLORS.length],
       }));
       setClasses(cls);
       setEvents(rawEvents);
     }
-    setSetup(false);
+    setOnboarding(false);
   };
 
-  if (setup) return <><style>{STYLES}</style><CanvasSetup onImport={handleImport} /></>;
+  const signOut = async () => { await supabase.auth.signOut(); setClasses([]); setEvents([]); setOnboarding(true); };
+
+  // ── Gating ──
+  if (isSupabaseConfigured && !authReady)
+    return <><style>{STYLES}</style><div style={{ minHeight:"100vh", display:"flex", alignItems:"center", justifyContent:"center", background:C.bg }}><Spinner size={28}/></div></>;
+  if (isSupabaseConfigured && !session)
+    return <><style>{STYLES}</style><Auth /></>;
+  if (onboarding)
+    return <><style>{STYLES}</style><CanvasSetup onImport={handleImport} /></>;
 
   const renderView = () => {
     if (view==="dashboard") return <Dashboard classes={classes} events={events} setView={setView}/>;
     if (view==="assignments") return <Assignments events={events} classes={classes}/>;
     if (view==="materials") return <Materials classes={classes}/>;
-    if (view==="tutor") return <AITutor classes={classes} events={events}/>;
+    if (view==="tutor") return <AITutor classes={classes} events={events} userId={userId}/>;
     if (view==="planner") return <Planner events={events} classes={classes}/>;
     if (view.startsWith("class-")) {
       const cls=classes.find(c=>"class-"+c.id===view);
@@ -1279,7 +1289,11 @@ export default function App() {
     <>
       <style>{STYLES}</style>
       <div style={{ display:"flex", minHeight:"100vh" }}>
-        <Sidebar view={view} setView={setView} classes={classes} onReset={()=>setSetup(true)}/>
+        <Sidebar
+          view={view} setView={setView} classes={classes}
+          onReset={()=>setOnboarding(true)}
+          onSignOut={isSupabaseConfigured ? signOut : null}
+        />
         <main style={{ flex:1, overflowY:view==="tutor"?"hidden":"auto", display:"flex", flexDirection:"column" }}>
           {renderView()}
         </main>

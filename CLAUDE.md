@@ -4,10 +4,22 @@
 A web app for college students (18–24) that connects to Canvas via iCal, organizes assignments, and provides an AI Tutor. Deployed on Netlify at https://schloros.netlify.app.
 
 ## Stack
-- React (Vite) — single file: `src/App.jsx`
-- Netlify Functions — `netlify/functions/` (iCal proxy lives here)
-- No backend, no database — everything is client-side state
+- React (Vite). Views live in `src/App.jsx`; shared pieces are split out:
+  - `src/theme.js` — `C` design tokens + global `STYLES` (single source of truth)
+  - `src/lib/supabase.js` — Supabase client (`isSupabaseConfigured`, `supabase`)
+  - `src/Auth.jsx` — sign-in screen (Google OAuth + email magic-link)
+- Backend: **Supabase** (Auth + Postgres + RLS). Schema in `supabase/migrations/`.
+- Netlify Functions — `netlify/functions/`:
+  - `fetch-ical.js` — Canvas iCal proxy (CORS)
+  - `tutor.js` — server-side AI Tutor proxy (holds the Anthropic key)
+  - `notion-save.js` — server-side "Save to Notion" proxy
 - Fonts: DM Sans (body), JetBrains Mono (code/URLs)
+
+## Secrets (critical)
+- **NEVER put `ANTHROPIC_API_KEY` (or any secret) in client code or a `VITE_`-prefixed var.** Vite inlines `VITE_*` into the browser bundle. Secrets live only in Netlify env vars and are read inside `netlify/functions/*`.
+- `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are safe to expose — Row-Level Security protects the data. The service_role key must NEVER reach the client.
+- All AI calls go through `/.netlify/functions/*`, never directly to `api.anthropic.com` from the browser.
+- See `.env.example` for the full list. `.env` is gitignored.
 
 ## Design rules (impeccable-enforced)
 - **NEVER hardcode hex/rgb/oklch colors inline.** Always reference the `C` token object defined at the top of `App.jsx`.
@@ -18,7 +30,7 @@ A web app for college students (18–24) that connects to Canvas via iCal, organ
 - The primary color is `C.primary` (cobalt indigo). The accent/success color is `C.accent` (Spotify green). Do not invent new brand colors.
 
 ## Code rules
-- All components live in `src/App.jsx` unless the file exceeds 1500 lines — only then split into separate files.
+- View components live in `src/App.jsx`. Shared/cross-cutting concerns (theme, data clients, auth) are split into their own modules under `src/` and `src/lib/`. Don't re-inline them.
 - Always use the `C` token object for every color value.
 - Do not add comments explaining what code does — only add comments for non-obvious WHY.
 - Do not add error handling for scenarios that can't happen.
